@@ -339,6 +339,11 @@ impl HarmonyEncoding {
         let mapped = self
             .mapped_format_token(t)
             .ok_or(RenderFormattingTokenError::UnmappedToken(t))?;
+        // Formatting markers are normally exact vocabulary entries. Avoid
+        // rebuilding the set of allowed special tokens for every delimiter.
+        if let Some(id) = self.tokenizer.special_token_id(mapped) {
+            return Ok(id);
+        }
         let encoded = self.tokenizer.encode_with_special_tokens(mapped);
         if encoded.len() != 1 {
             return Err(RenderFormattingTokenError::InvalidEncoding {
@@ -1557,7 +1562,6 @@ impl StreamableParser {
 
         let mut recipient: Option<String> = None;
         let mut content_type: Option<String> = None;
-        let remaining_content: Option<String>;
 
         if parse_recipient_and_type && !parts.is_empty() {
             let num_parts = parts.len();
@@ -1584,21 +1588,9 @@ impl StreamableParser {
                     };
                 }
             }
-
-            // Any remaining parts are content (not header metadata)
-            remaining_content = if !parts.is_empty() {
-                Some(parts.join(" "))
-            } else {
-                None
-            };
-        } else {
-            // Treat all remaining parts as content when not parsing recipient and content type
-            remaining_content = if !parts.is_empty() {
-                Some(parts.join(" "))
-            } else {
-                None
-            };
         }
+
+        let remaining_content = (!parts.is_empty()).then(|| parts.join(" "));
 
         let author = if role == Role::Tool {
             let name = role_str_opt;
@@ -1746,6 +1738,24 @@ impl Default for RenderConversationConfig {
     fn default() -> Self {
         Self {
             auto_drop_analysis: true,
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn formatting_tokens_match_full_encoding() {
+    let encoding = crate::load_harmony_encoding(crate::HarmonyEncodingName::HarmonyGptOss).unwrap();
+    for (&token, marker) in &encoding.format_token_mapping {
+        let expected = encoding.tokenizer.encode_with_special_tokens(marker);
+        match encoding.render_formatting_token(token) {
+            Ok(id) => assert_eq!(expected, [id], "{marker}"),
+            Err(RenderFormattingTokenError::InvalidEncoding { encoding, .. }) => {
+                // Some configured markers (e.g. refusal) are not in the vocabulary.
+                assert_ne!(expected.len(), 1, "{marker}");
+                assert_eq!(expected, encoding, "{marker}");
+            }
+            Err(err) => panic!("{err}"),
         }
     }
 }

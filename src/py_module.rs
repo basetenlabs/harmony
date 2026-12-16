@@ -3,15 +3,14 @@
 //! The bindings are kept intentionally small: we expose the `HarmonyEncoding` type
 //! together with the operations that are required by the original Rust test
 //! suite (rendering a conversation for completion, parsing messages from
-//! completion tokens and decoding tokens back into UTF-8). All higher-level
-//! data-structures (Conversation, Message, SystemContent, DeveloperContent, …) are passed across the FFI
-//! boundary as JSON.  This allows us to keep the Rust ↔ Python interface very
-//! light-weight while still re-using the exact same logic that is implemented
-//! in Rust.
+//! completion tokens and decoding tokens back into UTF-8). The packed completion
+//! path reads text messages directly. Structured messages still use the
+//! Python wrapper's JSON representation.
 //!
 //! A thin, typed, user-facing Python wrapper around these low-level bindings is
 //! provided in `harmony/__init__.py`.
 
+use numpy::{IntoPyArray, PyArray1};
 use pyo3::prelude::*;
 
 // We need the `Python` type later on.
@@ -19,7 +18,7 @@ use pyo3::create_exception;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::Python;
 
-use pyo3::types::{PyAny, PyDict, PyModule};
+use pyo3::types::{PyAny, PyBytes, PyDict, PyList, PyModule, PyType};
 use pyo3::Bound;
 
 // Define a custom Python exception so users can catch Harmony specific errors.
@@ -48,6 +47,44 @@ pub enum PyStreamState {
     ExpectStart,
     Header,
     Content,
+}
+
+// Avoid constructing dictionaries and serializing the entire chat for the
+// common case. Structured content (tools, system instructions, etc.) keeps
+// the existing serializer, including any custom content implementations.
+fn extract_message(msg: &Bound<'_, PyAny>, text_type: &Bound<'_, PyType>) -> PyResult<Message> {
+    let parts = msg.getattr("content")?;
+    let parts = parts.downcast::<PyList>()?;
+    let mut content = Vec::with_capacity(parts.len());
+    for part in parts.iter() {
+        let item = if part.get_type().is(text_type) {
+            crate::chat::Content::from(part.getattr("text")?.extract::<String>()?)
+        } else {
+            let data = part.call_method0("_render_json")?;
+            let bytes = data.downcast::<PyBytes>()?.as_bytes();
+            serde_json::from_slice(bytes).map_err(|e| {
+                pyo3::exceptions::PyValueError::new_err(format!("invalid content JSON: {e}"))
+            })?
+        };
+        content.push(item);
+    }
+    let author = msg.getattr("author")?;
+    let role: String = author.getattr("role")?.extract()?;
+    Ok(Message {
+        author: crate::chat::Author {
+            role: parse_role(&role)?,
+            name: author.getattr("name")?.extract()?,
+        },
+        content,
+        recipient: msg.getattr("recipient")?.extract()?,
+        channel: msg.getattr("channel")?.extract()?,
+        content_type: msg.getattr("content_type")?.extract()?,
+    })
+}
+
+fn parse_role(role: &str) -> PyResult<Role> {
+    Role::try_from(role)
+        .map_err(|_| pyo3::exceptions::PyValueError::new_err(format!("unknown role: {role}")))
 }
 
 #[pymethods]
@@ -86,25 +123,11 @@ impl PyHarmonyEncoding {
     ///     The encoded token sequence.
     fn render_conversation_for_completion(
         &self,
+        py: Python<'_>,
         conversation_json: &str,
         next_turn_role: &str,
         config: Option<Bound<'_, PyDict>>,
     ) -> PyResult<Vec<u32>> {
-        // Deserialize the conversation first.
-        let conversation: crate::chat::Conversation = serde_json::from_str(conversation_json)
-            .map_err(|e| {
-                PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
-                    "invalid conversation JSON: {e}"
-                ))
-            })?;
-
-        // Convert the role string into the `Role` enum.
-        let role = Role::try_from(next_turn_role).map_err(|_| {
-            PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
-                "unknown role: {next_turn_role}"
-            ))
-        })?;
-
         // Parse config
         let rust_config = if let Some(cfg_dict) = config {
             let auto_drop_analysis = cfg_dict
@@ -116,9 +139,42 @@ impl PyHarmonyEncoding {
             None
         };
 
-        self.inner
-            .render_conversation_for_completion(&conversation, role, rust_config.as_ref())
-            .map_err(|e| PyErr::new::<HarmonyError, _>(e.to_string()))
+        py.allow_threads(|| {
+            let conversation: crate::chat::Conversation = serde_json::from_str(conversation_json)
+                .map_err(|e| {
+                pyo3::exceptions::PyValueError::new_err(format!("invalid conversation JSON: {e}"))
+            })?;
+            let role = parse_role(next_turn_role)?;
+            self.inner
+                .render_conversation_for_completion(&conversation, role, rust_config.as_ref())
+                .map_err(|e| HarmonyError::new_err(e.to_string()))
+        })
+    }
+
+    fn render_conversation_for_completion_numpy<'py>(
+        &self,
+        py: Python<'py>,
+        messages: &Bound<'py, PyList>,
+        text_type: &Bound<'py, PyType>,
+        next_turn_role: &str,
+        auto_drop_analysis: bool,
+        suffix_tokens: Vec<u32>,
+    ) -> PyResult<Bound<'py, PyArray1<u32>>> {
+        let role = parse_role(next_turn_role)?;
+        let config = crate::encoding::RenderConversationConfig { auto_drop_analysis };
+        let conversation = messages
+            .iter()
+            .map(|msg| extract_message(&msg, text_type))
+            .collect::<PyResult<Vec<_>>>()?;
+        let tokens = py.allow_threads(move || {
+            let mut tokens = self
+                .inner
+                .render_conversation_for_completion(&conversation, role, Some(&config))
+                .map_err(|e| HarmonyError::new_err(e.to_string()))?;
+            tokens.extend(suffix_tokens);
+            Ok::<_, PyErr>(tokens)
+        })?;
+        Ok(tokens.into_pyarray(py))
     }
 
     /// Render a conversation without appending a new role.
