@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 from enum import Enum
 from typing import (
+    TYPE_CHECKING,
     AbstractSet,
     Any,
     Collection,
@@ -28,8 +30,16 @@ from typing import (
     Union,
 )
 
-import re
+if TYPE_CHECKING:
+    import numpy as np
+    from numpy.typing import NDArray
+
 from pydantic import BaseModel, Field
+
+try:
+    import meteorjson as _meteorjson
+except ImportError:
+    _meteorjson = None
 
 # Re-export the low-level Rust bindings under a private name so that we can
 # keep the *public* namespace clean and purely Pythonic.
@@ -118,6 +128,21 @@ T = TypeVar("T")
 class Content(BaseModel):  # noqa: D101 – simple wrapper
     def to_dict(self) -> Dict[str, Any]:
         raise NotImplementedError
+
+    def _render_json(self) -> bytes:
+        data = self.to_dict()
+        if _meteorjson is not None:
+            try:
+                encoded = _meteorjson.dumps(data)
+            except TypeError:
+                # Large integers and non-string keys may require stdlib JSON.
+                pass
+            else:
+                # MeteorJSON converts non-finite floats to null. Preserve
+                # the original renderer's rejection of these values.
+                if b"null" not in encoded:
+                    return encoded
+        return json.dumps(data).encode()
 
 
 class TextContent(Content):
@@ -470,6 +495,30 @@ class HarmonyEncoding:
             conversation_json=conversation.to_json(),
             next_turn_role=str(next_turn_role.value),
             config=config_dict,
+        )
+
+    def render_conversation_for_completion_numpy(
+        self,
+        conversation: Conversation,
+        next_turn_role: Role,
+        config: Optional[RenderConversationConfig] = None,
+        *,
+        suffix_tokens: Sequence[int] = (),
+    ) -> NDArray[np.uint32]:
+        """Render into a contiguous uint32 array backed by the Rust token buffer.
+
+        Requires NumPy. Optional suffix tokens are appended before transferring
+        the buffer to NumPy. Native rendering releases the GIL.
+        """
+        # rust-numpy expects a working NumPy installation when wrapping the buffer.
+        import numpy  # noqa: F401
+
+        return self._inner.render_conversation_for_completion_numpy(
+            conversation.messages,
+            TextContent,
+            next_turn_role.value,
+            True if config is None else config.auto_drop_analysis,
+            suffix_tokens,
         )
 
     def render_conversation(

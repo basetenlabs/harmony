@@ -98,6 +98,22 @@ parsed = enc.parse_messages_from_completion_tokens(tokens, role=Role.ASSISTANT)
 print(parsed)
 ```
 
+#### Packed completion tokens
+
+Install the `numpy` extra to render directly into a contiguous NumPy array.
+The `fast` extra also installs MeteorJSON on supported Python versions for
+serializing structured content such as tool schemas. Text messages skip JSON
+on this path.
+
+```python
+tokens = enc.render_conversation_for_completion_numpy(convo, Role.ASSISTANT)
+```
+
+The array uses the Rust output buffer and has dtype `uint32`. Pass
+`suffix_tokens` to append token IDs before returning the array. Both
+completion methods are synchronous and release the GIL during native rendering.
+Use a worker thread when calling them from an event loop.
+
 ### Rust
 
 [Check out the full documentation](./docs/rust.md)

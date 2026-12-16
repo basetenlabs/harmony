@@ -305,12 +305,7 @@ impl CoreBPE {
             let token_is_all_space = |token| {
                 self.decoder
                     .get(token)
-                    .map(|token_bytes| {
-                        token_bytes
-                            .iter()
-                            .rev()
-                            .all(|&b| [b' ', b'\n', b'\t'].contains(&b))
-                    })
+                    .map(|token_bytes| token_bytes.iter().rev().all(|&b| b" \n\t".contains(&b)))
                     .unwrap_or(false)
             };
             if last_piece_token_len > 0
@@ -505,6 +500,10 @@ impl CoreBPE {
                 .collect(),
             sorted_token_bytes,
         })
+    }
+
+    pub(crate) fn special_token_id(&self, token: &str) -> Option<Rank> {
+        self.special_tokens_encoder.get(token).copied()
     }
 
     pub fn special_tokens(&self) -> HashSet<&str> {

@@ -12,10 +12,11 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 default = []
-python-binding = ["pyo3"]
+python-binding = ["pyo3", "dep:numpy"]
 wasm-binding = ["wasm-bindgen", "serde-wasm-bindgen", "wasm-bindgen-futures"]
 
 [dependencies]
+numpy = { version = "0.25", optional = true }
 anyhow = "1.0.98"
 base64 = "0.22.1"
 image = "0.25.6"

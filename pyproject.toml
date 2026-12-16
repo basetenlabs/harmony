@@ -16,6 +16,8 @@ description = "OpenAI's response format for its open-weight model series gpt-oss
 readme = "README.md"
 
 [project.optional-dependencies]
+numpy = ["numpy>=1.21"]
+fast = ["numpy>=1.21", "meteorjson>=3.13,<4; python_version >= '3.10' and platform_python_implementation == 'CPython'"]
 demo = ["uvicorn", "fastapi"]
 
 [tool.maturin]

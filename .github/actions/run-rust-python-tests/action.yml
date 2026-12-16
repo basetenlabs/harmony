@@ -59,7 +59,7 @@ runs:
     - name: Build and install Python package
       shell: bash
       run: |
-        pip install .
+        pip install ".[fast]"
 
     - name: Run pytest
       shell: bash
