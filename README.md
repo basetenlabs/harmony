@@ -55,6 +55,8 @@ We recommend using this library when working with models that use the [harmony r
 
 ### Python
 
+This fork publishes `baseten-openai-harmony` and keeps the `openai_harmony` import. Install only one Harmony distribution per environment. See [release instructions](docs/releasing.md).
+
 [Check out the full documentation](./docs/python.md)
 
 #### Installation
@@ -62,9 +64,9 @@ We recommend using this library when working with models that use the [harmony r
 Install the package from PyPI by running
 
 ```bash
-pip install openai-harmony
+pip install --pre baseten-openai-harmony
 # or if you are using uv
-uv pip install openai-harmony
+uv pip install --pre baseten-openai-harmony
 ```
 
 #### Example

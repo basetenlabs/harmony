@@ -3,14 +3,14 @@ requires = ["maturin>=1.8,<2.0"]
 build-backend = "maturin"
 
 [project]
-name = "openai-harmony"
+name = "baseten-openai-harmony"
 requires-python = ">=3.8"
 classifiers = [
     "Programming Language :: Rust",
     "Programming Language :: Python :: Implementation :: CPython",
     "Programming Language :: Python :: Implementation :: PyPy",
 ]
-dynamic = ["version"]
+version = "0.0.9.dev1"
 dependencies = ["pydantic>=2.11.7"]
 description = "OpenAI's response format for its open-weight model series gpt-oss"
 readme = "README.md"
